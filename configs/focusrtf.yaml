@@ -1,0 +1,165 @@
+# ============================================================================
+# FocusRTF 训练参考配置
+# 运行: python audio_train.py --conf_dir configs/focusrtf.yaml
+#
+# 说明:
+#   - 本配置补全了 audio_train.py 所需的全部字段
+#     (datas / optimizer / scheduler / loss / metrics / system /
+#      early_stopping / checkpoint / logger / trainer / exp)。
+#   - 数据集路径、若干 look2hear 内部类的 _target_ 均为“占位”，
+#     需按你本地实际的包结构 / 数据目录调整。
+#     凡是标注 <<< 占位 的地方都要确认。
+#   - FocusRTF 是目标说话人提取模型 (num_spks: 1)，
+#     forward(mixture, reference) 需要“混合 + 参考(线索)”两路输入，
+#     因此数据集与 system 需支持返回/传入 reference。
+# ============================================================================
+
+# 随机种子
+seed: 2024
+
+# ----------------------------------------------------------------------------
+# 模型
+# ----------------------------------------------------------------------------
+model:
+  _target_: look2hear.models.FocusRTF.Focus
+
+  # STFT 参数
+  stft_win: 512
+  stft_hop: 256
+
+  # 基础通道参数
+  feature_dim: 128
+  bn_kernel_size: 3
+
+  # Separator 参数
+  num_stages: 4
+  num_mha_heads: 8
+  kernel_size: 3
+  expand_factor: 4
+  tf_both_heads: 4
+  tf_both_hid_dim: 4
+  dropout_rate: 0.05
+  repeat_times: 4
+  shared_params: True
+
+  # PromptNetwork 参数
+  prompt_downsamples: 2
+  prompt_expand_factor: 4
+  prompt_dropout_rate: 0.05
+  Layer_scale_init: 1.0e-5
+
+  # 其他参数
+  num_spks: 1
+  sample_rate: 16000
+
+# ----------------------------------------------------------------------------
+# 数据 (LightningDataModule)
+#   目标说话人提取: 每条样本通常包含 mixture / target / enrollment(reference)
+#   下面的 _target_ 与字段名按 look2hear 约定填写，<<< 占位 处务必核对
+# ----------------------------------------------------------------------------
+datas:
+  _target_: look2hear.datas.DataModule          # <<< 占位: 换成你本地实际的 DataModule 类
+  train_dir: /path/to/dataset/train             # <<< 占位: 训练集目录
+  valid_dir: /path/to/dataset/valid             # <<< 占位: 验证集目录
+  test_dir: /path/to/dataset/test               # <<< 占位: 测试集目录
+  sample_rate: 16000
+  segment: 3.0            # 训练片段长度(秒)
+  num_spks: 1
+  batch_size: 4
+  num_workers: 8
+  pin_memory: true
+  persistent_workers: true
+
+# ----------------------------------------------------------------------------
+# 优化器
+# ----------------------------------------------------------------------------
+optimizer:
+  _target_: torch.optim.AdamW
+  lr: 1.0e-3
+  weight_decay: 1.0e-2
+
+# ----------------------------------------------------------------------------
+# 学习率调度器 (可选; 删除本节则不使用)
+# ----------------------------------------------------------------------------
+scheduler:
+  _target_: torch.optim.lr_scheduler.ReduceLROnPlateau
+  mode: min
+  factor: 0.5
+  patience: 5
+
+# ----------------------------------------------------------------------------
+# 损失 (语音分离/提取常用 PIT + SI-SDR; 单说话人提取可直接用 SI-SDR)
+# ----------------------------------------------------------------------------
+loss:
+  _target_: look2hear.losses.PITLossWrapper       # <<< 占位: 若无 PIT 需求可换成直接的 SISDRLoss
+  loss_func:
+    _target_: look2hear.losses.SingleSrcNegSDR
+    sdr_type: sisdr
+  pit_from: pw_pt
+
+# ----------------------------------------------------------------------------
+# 评估指标
+# ----------------------------------------------------------------------------
+metrics:
+  _target_: look2hear.metrics.MetricsTracker      # <<< 占位: 与你本地 metrics 实现对齐
+
+# ----------------------------------------------------------------------------
+# 训练系统 (LightningModule; 包裹 model/loss/metrics/optim)
+#   注意: FocusRTF 需要 reference 输入, system 内部要把 reference 传给 model
+# ----------------------------------------------------------------------------
+system:
+  _target_: look2hear.system.AudioLightningModule  # <<< 占位: 换成你本地实际的 System 类
+
+# ----------------------------------------------------------------------------
+# 早停 (可选)
+# ----------------------------------------------------------------------------
+early_stopping:
+  _target_: pytorch_lightning.callbacks.EarlyStopping
+  monitor: val_loss
+  mode: min
+  patience: 20
+  verbose: true
+
+# ----------------------------------------------------------------------------
+# 检查点
+# ----------------------------------------------------------------------------
+checkpoint:
+  _target_: pytorch_lightning.callbacks.ModelCheckpoint
+  dirpath: ${exp.dir}/${exp.name}/checkpoints
+  monitor: val_loss
+  mode: min
+  save_top_k: 5
+  save_last: true
+  verbose: true
+  filename: "epoch-{epoch:02d}-valloss-{val_loss:.4f}"
+
+# ----------------------------------------------------------------------------
+# 日志 (脚本用了 SwanLabLogger; 也可换成 TensorBoardLogger)
+# ----------------------------------------------------------------------------
+logger:
+  _target_: swanlab.integration.pytorch_lightning.SwanLabLogger
+  project: FocusRTF
+  experiment_name: ${exp.name}
+  save_dir: ${exp.dir}/${exp.name}/logs
+
+# ----------------------------------------------------------------------------
+# 训练器
+# ----------------------------------------------------------------------------
+trainer:
+  _target_: pytorch_lightning.Trainer
+  devices: 1               # GPU 数量; 多卡填卡数或 [0,1,...]
+  accelerator: gpu
+  max_epochs: 200
+  precision: bf16-mixed    # 4090/A100 用 bf16; 老卡可用 16-mixed 或 32
+  accumulate_grad_batches: 1
+  gradient_clip_val: 5.0
+  sync_batchnorm: true
+  default_root_dir: ${exp.dir}/${exp.name}
+  # strategy 由 audio_train.py 内部强制设为 DDPStrategy, 此处无需再配
+
+# ----------------------------------------------------------------------------
+# 实验目录 (exp.dir / exp.name 会被上面多处 ${...} 引用)
+# ----------------------------------------------------------------------------
+exp:
+  dir: ./exp
+  name: focusrtf

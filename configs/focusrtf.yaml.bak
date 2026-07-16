@@ -1,0 +1,32 @@
+# 模型配置
+model:
+  _target_: look2hear.models.FocusRTF.Focus
+  
+  # STFT 参数
+  stft_win: 512
+  stft_hop: 256
+  
+  # 基础通道参数
+  feature_dim: 128
+  bn_kernel_size: 3
+  
+  # Separator 参数
+  num_stages: 4
+  num_mha_heads: 8
+  kernel_size: 3
+  expand_factor: 4
+  tf_both_heads: 4
+  tf_both_hid_dim: 4
+  dropout_rate: 0.05
+  repeat_times: 4
+  shared_params: True
+  
+  # PromptNetwork 参数
+  prompt_downsamples: 2
+  prompt_expand_factor: 4
+  prompt_dropout_rate: 0.05
+  Layer_scale_init: 1.0e-5
+  
+  # 其他参数
+  num_spks: 1
+  sample_rate: 16000
